@@ -44,6 +44,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let heightField = NSTextField(string: "300")
     private let fpsField = NSTextField(string: "12")
     private let cursorCheckbox = NSButton(checkboxWithTitle: "Cursor", target: nil, action: nil)
+    private let clicksCheckbox = NSButton(checkboxWithTitle: "Clicks", target: nil, action: nil)
     private let pauseButton = NSButton(title: "Pause", target: nil, action: nil)
     private let recordButton = NSButton(title: "Record…", target: nil, action: nil)
 
@@ -62,7 +63,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 380),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 380),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -73,7 +74,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.backgroundColor = .clear
         window.hasShadow = false
         window.isMovableByWindowBackground = false
-        window.contentMinSize = NSSize(width: 480, height: FrameView.barHeight + 80)
+        window.contentMinSize = NSSize(width: 545, height: FrameView.barHeight + 80)
         window.level = .floating
         window.delegate = self
         window.contentView = frameView
@@ -93,6 +94,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         fpsField.action = #selector(applyFPSField)
 
         cursorCheckbox.state = .on
+        clicksCheckbox.state = .on
+        clicksCheckbox.toolTip = "Draw a highlight ring where you click"
 
         recordButton.target = self
         recordButton.action = #selector(toggleRecord)
@@ -110,7 +113,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
         let stack = NSStackView(views: [sizeLabel, widthField, xLabel, heightField,
-                                        fpsLabel, fpsField, cursorCheckbox,
+                                        fpsLabel, fpsField, cursorCheckbox, clicksCheckbox,
                                         spacer, pauseButton, recordButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
@@ -232,6 +235,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sourceRect: info.rect,
             fps: fps,
             showsCursor: cursorCheckbox.state == .on,
+            highlightClicks: clicksCheckbox.state == .on,
             excludeWindowID: CGWindowID(window.windowNumber),
             outputURL: url
         ))
@@ -266,7 +270,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         recordButton.title = "Stop"
         pauseButton.isEnabled = true
         pauseButton.title = "Pause"
-        for control in [widthField, heightField, fpsField, cursorCheckbox] {
+        for control in [widthField, heightField, fpsField, cursorCheckbox, clicksCheckbox] {
             control.isEnabled = false
         }
         window.styleMask.remove(.resizable)
@@ -294,7 +298,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         recordButton.title = "Record…"
         pauseButton.isEnabled = false
         pauseButton.title = "Pause"
-        for control in [widthField, heightField, fpsField, cursorCheckbox] {
+        for control in [widthField, heightField, fpsField, cursorCheckbox, clicksCheckbox] {
             control.isEnabled = true
         }
         window?.styleMask.insert(.resizable)

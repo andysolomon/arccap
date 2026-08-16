@@ -18,6 +18,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         var sourceRect: CGRect // display-local coordinates, points, top-left origin
         var fps: Int
         var showsCursor: Bool
+        var highlightClicks: Bool
         var excludeWindowID: CGWindowID
         var outputURL: URL
     }
@@ -27,6 +28,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var streamConfig: SCStreamConfiguration?
     private let sampleQueue = DispatchQueue(label: "com.arccap.samples", qos: .userInitiated)
+    private let clickTracker = ClickTracker()
+
+    // Current capture rect, which follows the window while panning.
+    // Written from the main thread, read on the capture queue.
+    private let rectLock = NSLock()
+    private var _currentSourceRect: CGRect
+    private var currentSourceRect: CGRect {
+        get { rectLock.lock(); defer { rectLock.unlock() }; return _currentSourceRect }
+        set { rectLock.lock(); _currentSourceRect = newValue; rectLock.unlock() }
+    }
 
     // Accessed only on sampleQueue.
     private var pausedFlag = false
@@ -41,6 +52,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     init(config: Config) {
         self.config = config
+        self._currentSourceRect = config.sourceRect
         self.encoder = GIFEncoder(url: config.outputURL,
                                   defaultFrameDelay: 1.0 / Double(max(1, config.fps)))
         super.init()
@@ -68,6 +80,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
         try await s.startCapture()
         stream = s
+
+        if config.highlightClicks {
+            await MainActor.run { self.clickTracker.start() }
+        }
     }
 
     func setPaused(_ paused: Bool) {
@@ -84,6 +100,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func updateSourceRect(_ rect: CGRect) {
         guard let stream, let cfg = streamConfig else { return }
         cfg.sourceRect = rect
+        currentSourceRect = rect
         Task {
             try? await stream.updateConfiguration(cfg)
         }
@@ -95,6 +112,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             try? await s.stopCapture()
             stream = nil
         }
+        await MainActor.run { self.clickTracker.stop() }
         return await withCheckedContinuation { cont in
             sampleQueue.async {
                 let frames = (try? self.encoder.finish()) ?? self.encoder.framesWritten
@@ -142,6 +160,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             for i in 0..<dst.count { dst[i] &= 0x00FF_FFFF }
         }
 
+        if config.highlightClicks {
+            drawClickHighlights(into: &pixels, width: w, height: h)
+        }
+
         do {
             try encoder.addFrame(pixels, width: w, height: h, at: ts)
         } catch {
@@ -150,6 +172,36 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if let onProgress {
             let frames = encoder.framesWritten
             DispatchQueue.main.async { onProgress(frames) }
+        }
+    }
+
+    // MARK: - Click highlights
+
+    private func drawClickHighlights(into pixels: inout [UInt32], width: Int, height: Int) {
+        let rings = clickTracker.rings(now: ProcessInfo.processInfo.systemUptime)
+        guard !rings.isEmpty else { return }
+
+        let rect = currentSourceRect
+        guard rect.width > 0, rect.height > 0 else { return }
+        let displayOrigin = CGDisplayBounds(config.displayID).origin
+        // Buffer is normally 1:1 with the rect in points, but scale anyway so
+        // highlights stay aligned if capture resolution ever differs.
+        let scaleX = Double(width) / Double(rect.width)
+        let scaleY = Double(height) / Double(rect.height)
+
+        for ring in rings {
+            let local = CGPoint(
+                x: (Double(ring.location.x) - Double(displayOrigin.x) - Double(rect.minX)) * scaleX,
+                y: (Double(ring.location.y) - Double(displayOrigin.y) - Double(rect.minY)) * scaleY
+            )
+            let radius = ring.radius * scaleX
+            // Skip rings whose whole ripple falls outside the captured region.
+            let margin = radius + ring.thickness
+            guard local.x > -margin, local.y > -margin,
+                  local.x < Double(width) + margin, local.y < Double(height) + margin else { continue }
+            ClickOverlay.drawHighlight(into: &pixels, width: width, height: height,
+                                       center: local, radius: radius,
+                                       thickness: ring.thickness * scaleX, alpha: ring.alpha)
         }
     }
 

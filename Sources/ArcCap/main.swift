@@ -74,6 +74,20 @@ if let idx = CommandLine.arguments.firstIndex(of: "--selftest"),
                     px[y * w + x] = 0x00FF_4020
                 }
             }
+            // Exercise the click-highlight rasterizer: a ripple over frames 5-9
+            // (expanding + fading) and a steady held ring on every frame.
+            if i >= 5 && i < 10 {
+                let prog = Double(i - 5) / 5.0
+                let eased = 1 - (1 - prog) * (1 - prog)
+                ClickOverlay.drawHighlight(into: &px, width: w, height: h,
+                                           center: CGPoint(x: 120, y: 40),
+                                           radius: 10 + eased * 20, thickness: 3,
+                                           alpha: 0.9 * (1 - eased))
+            }
+            ClickOverlay.drawHighlight(into: &px, width: w, height: h,
+                                       center: CGPoint(x: 40, y: 90),
+                                       radius: 16, thickness: 3, alpha: 0.85)
+
             try enc.addFrame(px, width: w, height: h, at: t)
             t += 0.1
         }
@@ -113,25 +127,57 @@ if let idx = CommandLine.arguments.firstIndex(of: "--autorecord"),
         sourceRect: rect,
         fps: 15,
         showsCursor: true,
+        highlightClicks: true,
         excludeWindowID: 0,
         outputURL: URL(fileURLWithPath: path)
     ))
-    let sem = DispatchSemaphore(value: 0)
-    Task {
-        do {
-            try await rec.start()
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            let frames = await rec.stop()
-            writeStatus("ok \(frames) preflight=\(preflight)")
-        } catch {
-            writeStatus("error preflight=\(preflight) \(error)")
+    // With --simclicks, synthesize clicks at known points inside the capture
+    // rect so the click-highlight path can be verified headlessly. The cursor
+    // is warped (no permission needed) and the event is posted into our own
+    // queue, where ClickTracker's local monitor picks it up.
+    let simClicks = args.contains("--simclicks")
+    func simulateClick(atGlobalCG point: CGPoint) {
+        CGWarpMouseCursorPosition(point)
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let nsLocation = NSPoint(x: point.x, y: primaryHeight - point.y)
+        func post(_ type: NSEvent.EventType) {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: nsLocation, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+            ) else { return }
+            NSApp.postEvent(event, atStart: false)
         }
-        sem.signal()
+        // Let the warp land before the press so mouseLocation reports the new spot.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            post(.leftMouseDown)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { post(.leftMouseUp) }
+        }
     }
-    while sem.wait(timeout: .now()) == .timedOut {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    DispatchQueue.main.async {
+        Task { @MainActor in
+            do {
+                try await rec.start()
+                if simClicks {
+                    let a = CGPoint(x: rect.midX, y: rect.midY)
+                    let b = CGPoint(x: rect.minX + rect.width * 0.25,
+                                    y: rect.minY + rect.height * 0.75)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { simulateClick(atGlobalCG: a) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { simulateClick(atGlobalCG: b) }
+                }
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                let frames = await rec.stop()
+                writeStatus("ok \(frames) preflight=\(preflight)")
+            } catch {
+                writeStatus("error preflight=\(preflight) \(error)")
+            }
+            exit(0)
+        }
     }
-    exit(0)
+    app.run()
 }
 
 let app = NSApplication.shared

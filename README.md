@@ -8,7 +8,8 @@ Built with Swift + AppKit + ScreenCaptureKit. No dependencies.
 
 ![Demo recording made by ArcCap](test-recording.gif)
 
-*(That GIF was recorded by ArcCap itself: 76 frames, 5.1s, 133 KB.)*
+*(That GIF was recorded by ArcCap itself: 73 frames, 5s, 135 KB — including the
+click highlights.)*
 
 ## Features
 
@@ -21,10 +22,14 @@ Built with Swift + AppKit + ScreenCaptureKit. No dependencies.
   - each written frame is cropped to the rectangle that actually changed
   - per-frame 256-color median-cut palettes + LZW compression
   - infinite loop via NETSCAPE2.0 extension
+- **Click highlights** — an amber ring ripples out where you click and follows
+  the cursor while a button is held, composited into the frames themselves.
+  Uses NSEvent mouse monitors, which need no extra permission.
 - **Pan while recording** — drag the window mid-capture and the recorded region
   follows it (same display only).
 - **Pause / resume** — paused time is collapsed out of the GIF.
-- Adjustable size (exact W×H fields), max FPS (1–60, default 12), cursor on/off.
+- Adjustable size (exact W×H fields), max FPS (1–60, default 12), cursor on/off,
+  click highlights on/off.
 - Elapsed time and frame count live in the title bar.
 
 ## Build & run
@@ -82,11 +87,20 @@ tccutil reset ScreenCapture dev.andrewsolomon.arccap
 Capture is at 1× (points, not Retina pixels), which keeps GIFs small — the same
 behavior as LICEcap.
 
-## Encoder self-test
+## Headless test hooks
 
 ```sh
 .build/release/ArcCap --selftest /tmp/test.gif
 ```
 
-writes a synthetic animation through the GIF encoder (no screen access needed),
-useful as a smoke test after changing `GIFEncoder.swift`.
+writes a synthetic animation (including click-highlight rings) through the GIF
+encoder with no screen access needed — a smoke test for `GIFEncoder.swift` and
+`ClickOverlay.swift`.
+
+```sh
+ArcCap.app/Contents/MacOS/ArcCap --autorecord /tmp/out.gif 5 [x y w h] [--simclicks]
+```
+
+records a display region for N seconds and writes the outcome to
+`/tmp/out.gif.status`. `--simclicks` warps the cursor and posts synthetic clicks
+at known points so the highlight path can be verified without a human clicking.
